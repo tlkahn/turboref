@@ -56,6 +56,18 @@ export interface CiteprocKeyPart {
 }
 
 /**
+ * True if any key in a citation like [@a:b; @c] is a known bib entry key.
+ * Tells a BibTeX key containing ':' apart from a crossref [@type:id], which the
+ * Rust scanner parses as an unknown (Custom) ref type and so flags invalid.
+ */
+export function isBibCitation(original: string, bibKeys: Set<string>): boolean {
+    return original
+        .replace(/^\[|\]$/g, "")
+        .split(";")
+        .some((part) => bibKeys.has(part.trim().replace(/^-?@?/, "").split(",")[0].trim()));
+}
+
+/**
  * Parse the inner text of a citeproc citation (between [ and ]).
  * Handles locator suffixes like `, ch. 11` or `, pp. 45-50`.
  */

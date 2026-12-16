@@ -2,7 +2,7 @@ import { FileSystemAdapter, MarkdownPostProcessorContext, MarkdownView, TFile } 
 import type TurboRefPlugin from "../main";
 import { buildDocumentConfigJson } from "../config";
 import { openBibFileAtLine } from "../bib/open-external";
-import { renderBibCitationYearOnly, parseCiteprocKeys } from "../bib/renderer";
+import { renderBibCitationYearOnly, parseCiteprocKeys, isBibCitation } from "../bib/renderer";
 
 // Regex to find definition markers in rendered text
 const DEF_MARKER_RE = /\s*\{#(?:fig|tbl|sec|eq|lst):[^}]+\}/g;
@@ -23,7 +23,12 @@ export function createPostProcessor(plugin: TurboRefPlugin) {
 
         plugin.app.vault.cachedRead(file).then((content) => {
             try {
-                const resolved = plugin.bridge.resolveCitations(content, configJson);
+                // A bib key may contain ':'; it must not be treated as an invalid
+                // crossref of a custom type - leave it for the citeproc pass.
+                const bibKeys = new Set((plugin.currentBibEntries ?? []).map((e) => e.key));
+                const resolved = plugin.bridge
+                    .resolveCitations(content, configJson)
+                    .filter((r: ResolvedCitation) => r.is_valid || !isBibCitation(r.original, bibKeys));
 
                 // Replace citation text in DOM
                 replaceCitationsInDom(el, resolved, plugin, ctx);
@@ -187,20 +192,22 @@ export function replaceCiteprocInDom(
 ) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const nodesToReplace: { node: Text; replacements: CiteprocReplacement[] }[] = [];
+    const bibKeys = new Set((plugin.currentBibEntries ?? []).map((e) => e.key));
 
     let node: Text | null;
     while ((node = walker.nextNode() as Text | null)) {
         const text = node.textContent || "";
         const replacements: CiteprocReplacement[] = [];
 
-        const citeprocRe = /\[(-?@[a-zA-Z][\w.\-]*(?:\s*,[^;\]]*)?(?:\s*;\s*-?@?[a-zA-Z][\w.\-]*(?:\s*,[^;\]]*)?)*)\]/g;
+        const citeprocRe = /\[(-?@[a-zA-Z][\w.:\-]*(?:\s*,[^;\]]*)?(?:\s*;\s*-?@?[a-zA-Z][\w.:\-]*(?:\s*,[^;\]]*)?)*)\]/g;
         let match;
         while ((match = citeprocRe.exec(text)) !== null) {
             const original = match[0];
             const inner = match[1];
 
             if (crossrefOriginals.has(original)) continue;
-            if (inner.includes(":")) continue;
+            // Looks like a crossref [@type:id] and is not a bib key: not ours.
+            if (inner.includes(":") && !isBibCitation(original, bibKeys)) continue;
 
             const keyParts = parseCiteprocKeys(inner);
             const parts: { rendered: string; bibFile: string; lineNumber: number }[] = [];

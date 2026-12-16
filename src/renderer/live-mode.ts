@@ -3,7 +3,7 @@ import { Extension, RangeSetBuilder } from "@codemirror/state";
 import type TurboRefPlugin from "../main";
 import { buildDocumentConfigJson } from "../config";
 import { CrossrefWidget, DefinitionWidget, CiteprocWidget, CiteprocPart } from "./widgets";
-import { renderBibCitationYearOnly, parseCiteprocKeys } from "../bib/renderer";
+import { renderBibCitationYearOnly, parseCiteprocKeys, isBibCitation } from "../bib/renderer";
 
 /**
  * Creates CodeMirror 6 extensions for live cross-reference rendering in editing mode.
@@ -47,9 +47,17 @@ function createDecorationExtension(plugin: TurboRefPlugin): Extension {
             const entries: DecorationEntry[] = [];
 
             // Collect citation decorations
+            // A bib key may contain ':'; it must not be treated as an invalid
+            // crossref of a custom type - leave it for the citeproc pass.
+            const bibKeys = new Set((plugin.currentBibEntries ?? []).map((e) => e.key));
+            const crossrefOriginals = new Set<string>();
             for (const citation of all.citations) {
                 const start = citation.char_start;
                 const end = citation.char_end;
+
+                if (!citation.is_valid && isBibCitation(citation.original, bibKeys)) continue;
+
+                crossrefOriginals.add(citation.original);
 
                 if (isInEditableRange(start, end, cursorPos, selStart, selEnd)) continue;
                 if (start < 0 || end > state.doc.length || start >= end) continue;
@@ -96,17 +104,17 @@ function createDecorationExtension(plugin: TurboRefPlugin): Extension {
 
             // Citeproc citation pass: find [@barekey] patterns not matched by crossref
             if (plugin.settings.enableCiteprocRendering && plugin.currentBibEntries?.length) {
-                const crossrefOriginals = new Set(all.citations.map((c: any) => c.original));
-                const bibRe = /\[(-?@[a-zA-Z][\w.\-]*(?:\s*,[^;\]]*)?(?:\s*;\s*-?@?[a-zA-Z][\w.\-]*(?:\s*,[^;\]]*)?)*)\]/g;
+                const bibRe = /\[(-?@[a-zA-Z][\w.:\-]*(?:\s*,[^;\]]*)?(?:\s*;\s*-?@?[a-zA-Z][\w.:\-]*(?:\s*,[^;\]]*)?)*)\]/g;
                 let bibMatch;
 
                 while ((bibMatch = bibRe.exec(content)) !== null) {
                     const fullMatch = bibMatch[0];
                     const inner = bibMatch[1];
 
-                    // Skip if this was already matched by crossref (contains colon)
+                    // Skip if this was already matched by crossref
                     if (crossrefOriginals.has(fullMatch)) continue;
-                    if (inner.includes(":")) continue;
+                    // Looks like a crossref [@type:id] and is not a bib key: not ours.
+                    if (inner.includes(":") && !isBibCitation(fullMatch, bibKeys)) continue;
 
                     const start = bibMatch.index;
                     const end = start + fullMatch.length;

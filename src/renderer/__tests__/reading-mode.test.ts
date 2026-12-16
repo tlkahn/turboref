@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from "vitest";
 import { replaceCiteprocInDom } from "../reading-mode";
+import { isBibCitation } from "../../bib/renderer";
 import type { BibEntry } from "../../bib/types";
 
 /**
@@ -178,5 +179,36 @@ describe("replaceCiteprocInDom — callout structures", () => {
         const span = el.querySelector("span.turboref-citeproc-part");
         expect(span).not.toBeNull();
         expect(span!.textContent).toBe("unknownkey2099");
+    });
+
+    it("renders a bib key containing a colon", () => {
+        const el = document.createElement("div");
+        el.innerHTML = `<p>see Watrous [@watrous:survey].</p>`;
+
+        const entries: BibEntry[] = [
+            {
+                key: "watrous:survey",
+                authors: ["Watrous, John"],
+                title: "Quantum computational complexity",
+                year: "2009",
+                entryType: "inproceedings",
+                lineNumber: 155,
+                bibFile: "refs.bib",
+            },
+        ];
+        const plugin = makePlugin(entries, new Map([["watrous:survey", "Watrous 2009"]]));
+        replaceCiteprocInDom(el, new Set(), plugin, {} as any);
+
+        const span = el.querySelector("span.turboref-citeproc-part");
+        expect(span).not.toBeNull();
+        expect(span!.textContent).toBe("Watrous 2009");
+    });
+
+    it("tells bib keys with colons apart from crossrefs", () => {
+        const bibKeys = new Set(["watrous:survey"]);
+        expect(isBibCitation("[@watrous:survey]", bibKeys)).toBe(true);
+        expect(isBibCitation("[@a:b; @watrous:survey]", bibKeys)).toBe(true);
+        expect(isBibCitation("[@fig:cat]", bibKeys)).toBe(false);
+        expect(isBibCitation("[@watrous:survey, ch. 4]", bibKeys)).toBe(true);
     });
 });
